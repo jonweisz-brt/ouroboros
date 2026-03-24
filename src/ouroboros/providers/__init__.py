@@ -10,7 +10,11 @@ from ouroboros.providers.base import (
     UsageInfo,
 )
 from ouroboros.providers.devin_cli_adapter import DevinCLIAdapter
-from ouroboros.providers.litellm_adapter import LiteLLMAdapter
+
+try:
+    from ouroboros.providers.litellm_adapter import LiteLLMAdapter
+except ImportError:
+    LiteLLMAdapter = None  # type: ignore[assignment,misc]
 
 __all__ = [
     # Protocol

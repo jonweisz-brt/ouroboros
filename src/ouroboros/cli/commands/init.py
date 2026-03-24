@@ -25,7 +25,11 @@ from ouroboros.cli.formatters.panels import print_error, print_info, print_succe
 from ouroboros.observability import LoggingConfig, configure_logging
 from ouroboros.providers.base import LLMAdapter
 from ouroboros.providers.devin_cli_adapter import DevinCLIAdapter
-from ouroboros.providers.litellm_adapter import LiteLLMAdapter
+
+try:
+    from ouroboros.providers.litellm_adapter import LiteLLMAdapter
+except ImportError:
+    LiteLLMAdapter = None  # type: ignore[assignment,misc]
 
 
 class SeedGenerationResult(Enum):
@@ -150,6 +154,12 @@ def _get_adapter(
             )
         return DevinCLIAdapter()
     else:
+        if LiteLLMAdapter is None:
+            raise RuntimeError(
+                "LiteLLM support is temporarily disabled due to the LiteLLM "
+                "security incident. Re-run with --orchestrator to use the Devin "
+                "CLI backend."
+            )
         return LiteLLMAdapter()
 
 
@@ -251,7 +261,7 @@ async def _run_interview(
         initial_context: Initial context or idea for the interview.
         resume_id: Optional interview ID to resume.
         state_dir: Optional custom state directory.
-        use_orchestrator: If True, use Claude Code (Max Plan) instead of LiteLLM.
+        use_orchestrator: If True, use the Devin CLI backend instead of LiteLLM.
     """
     # Initialize components
     llm_adapter = _get_adapter(use_orchestrator, for_interview=True, debug=debug)
@@ -438,7 +448,7 @@ async def _start_workflow(
 
     Args:
         seed_path: Path to the seed YAML file.
-        use_orchestrator: Whether to use Claude Code orchestrator.
+        use_orchestrator: Whether to use the Devin CLI backend.
         parallel: Execute independent ACs in parallel. Default: True.
     """
     console.print()
@@ -489,7 +499,7 @@ def start(
         typer.Option(
             "--orchestrator",
             "-o",
-            help="Use Claude Code (Max Plan) instead of LiteLLM. No API key required.",
+            help="Use the Devin CLI backend instead of LiteLLM. No separate API key required.",
         ),
     ] = False,
     debug: Annotated[
@@ -540,8 +550,14 @@ def start(
 
     # Show mode info
     if orchestrator:
-        print_info("Using Claude Code (Max Plan) - no API key required")
+        print_info("Using Devin CLI backend - no separate API key required")
     else:
+        if LiteLLMAdapter is None:
+            print_error(
+                "LiteLLM support is temporarily disabled due to the LiteLLM security "
+                "incident. Re-run with --orchestrator to use the Devin CLI backend."
+            )
+            raise typer.Exit(code=1)
         print_info("Using LiteLLM - API key required")
 
     # Run interview
@@ -570,7 +586,7 @@ def list_interviews(
     ] = None,
 ) -> None:
     """List all interview sessions."""
-    llm_adapter = LiteLLMAdapter()
+    llm_adapter = DevinCLIAdapter()
     engine = InterviewEngine(
         llm_adapter=llm_adapter,
         state_dir=state_dir or Path.home() / ".ouroboros" / "data",
