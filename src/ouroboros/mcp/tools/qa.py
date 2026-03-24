@@ -28,7 +28,7 @@ from ouroboros.mcp.types import (
     MCPToolResult,
     ToolInputType,
 )
-from ouroboros.providers.claude_code_adapter import ClaudeCodeAdapter
+from ouroboros.providers.devin_cli_adapter import DevinCLIAdapter
 
 log = structlog.get_logger(__name__)
 
@@ -295,7 +295,7 @@ class QAHandler:
     Supports iterative loop until pass or max_iterations reached.
     """
 
-    llm_adapter: ClaudeCodeAdapter | None = field(default=None, repr=False)
+    llm_adapter: DevinCLIAdapter | None = field(default=None, repr=False)
 
     @property
     def definition(self) -> MCPToolDefinition:
@@ -434,7 +434,7 @@ class QAHandler:
                 Message(role=MessageRole.USER, content=user_prompt),
             ]
 
-            llm_adapter = self.llm_adapter or ClaudeCodeAdapter(max_turns=1)
+            llm_adapter = self.llm_adapter or DevinCLIAdapter(max_turns=1)
             config = CompletionConfig(
                 model="claude-sonnet-4-20250514",
                 temperature=0.2,

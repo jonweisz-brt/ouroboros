@@ -1,8 +1,4 @@
-"""Run command group for Ouroboros.
-
-Execute workflows and manage running operations.
-Supports both standard workflow execution and orchestrator mode (Claude Agent SDK).
-"""
+"""Run command group for Ouroboros."""
 
 from __future__ import annotations
 
@@ -151,7 +147,7 @@ async def _run_orchestrator(
     parallel: bool = True,
     no_qa: bool = False,
 ) -> None:
-    """Run workflow via orchestrator mode (Claude Agent SDK).
+    """Run workflow via orchestrator mode.
 
     Args:
         seed_file: Path to seed YAML file.
@@ -163,7 +159,7 @@ async def _run_orchestrator(
         no_qa: Skip post-execution QA. Default: False.
     """
     from ouroboros.core.seed import Seed
-    from ouroboros.orchestrator import ClaudeAgentAdapter, OrchestratorRunner
+    from ouroboros.orchestrator import DevinAgentAdapter, OrchestratorRunner
     from ouroboros.persistence.event_store import EventStore
 
     # Load seed
@@ -194,7 +190,7 @@ async def _run_orchestrator(
     event_store = EventStore(f"sqlite+aiosqlite:///{db_path}")
     await event_store.initialize()
 
-    adapter = ClaudeAgentAdapter()
+    adapter = DevinAgentAdapter()
     runner = OrchestratorRunner(
         adapter,
         event_store,

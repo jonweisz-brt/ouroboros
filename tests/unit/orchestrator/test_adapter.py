@@ -1,15 +1,15 @@
-"""Unit tests for ClaudeAgentAdapter."""
+"""Unit tests for the Devin-backed orchestrator adapter."""
 
 from __future__ import annotations
 
-from typing import Any
 from unittest.mock import patch
 
 import pytest
 
+from ouroboros.core.errors import ProviderError
+from ouroboros.core.types import Result
 from ouroboros.orchestrator.adapter import (
     DEFAULT_TOOLS,
-    DELEGATED_EXECUTE_SEED_TOOL_MATCHER,
     DELEGATED_PARENT_CWD_ARG,
     DELEGATED_PARENT_EFFECTIVE_TOOLS_ARG,
     DELEGATED_PARENT_PERMISSION_MODE_ARG,
@@ -17,31 +17,20 @@ from ouroboros.orchestrator.adapter import (
     DELEGATED_PARENT_TRANSCRIPT_PATH_ARG,
     AgentMessage,
     ClaudeAgentAdapter,
+    DevinAgentAdapter,
     RuntimeHandle,
     TaskResult,
     _build_delegated_tool_context_update,
 )
-
-
-# Helper function to create mock SDK messages with correct class names
-def _create_mock_sdk_message(class_name: str, **attrs: Any) -> Any:
-    """Create a mock object with a specific class name for SDK message testing."""
-    mock_class = type(class_name, (), {})
-    instance = mock_class()
-    for key, value in attrs.items():
-        setattr(instance, key, value)
-    return instance
+from ouroboros.providers.base import CompletionConfig, Message, MessageRole
+from ouroboros.providers.devin_cli_backend import DevinRunResult
 
 
 class TestAgentMessage:
     """Tests for AgentMessage dataclass."""
 
     def test_create_assistant_message(self) -> None:
-        """Test creating an assistant message."""
-        msg = AgentMessage(
-            type="assistant",
-            content="I will analyze the code.",
-        )
+        msg = AgentMessage(type="assistant", content="I will analyze the code.")
         assert msg.type == "assistant"
         assert msg.content == "I will analyze the code."
         assert msg.tool_name is None
@@ -49,18 +38,12 @@ class TestAgentMessage:
         assert msg.is_error is False
 
     def test_create_tool_message(self) -> None:
-        """Test creating a tool call message."""
-        msg = AgentMessage(
-            type="tool",
-            content="Reading file",
-            tool_name="Read",
-        )
+        msg = AgentMessage(type="tool", content="Reading file", tool_name="Read")
         assert msg.type == "tool"
         assert msg.tool_name == "Read"
         assert msg.is_final is False
 
     def test_create_result_message(self) -> None:
-        """Test creating a result message."""
         msg = AgentMessage(
             type="result",
             content="Task completed successfully",
@@ -70,7 +53,6 @@ class TestAgentMessage:
         assert msg.is_error is False
 
     def test_error_result_message(self) -> None:
-        """Test creating an error result message."""
         msg = AgentMessage(
             type="result",
             content="Task failed",
@@ -80,17 +62,15 @@ class TestAgentMessage:
         assert msg.is_error is True
 
     def test_message_is_frozen(self) -> None:
-        """Test that AgentMessage is immutable."""
         msg = AgentMessage(type="assistant", content="test")
         with pytest.raises(AttributeError):
-            msg.content = "modified"  # type: ignore
+            msg.content = "modified"  # type: ignore[misc]
 
 
 class TestTaskResult:
     """Tests for TaskResult dataclass."""
 
     def test_create_successful_result(self) -> None:
-        """Test creating a successful task result."""
         messages = (
             AgentMessage(type="assistant", content="Working..."),
             AgentMessage(type="result", content="Done"),
@@ -107,26 +87,20 @@ class TestTaskResult:
         assert result.session_id == "session_123"
 
     def test_result_is_frozen(self) -> None:
-        """Test that TaskResult is immutable."""
-        result = TaskResult(
-            success=True,
-            final_message="Done",
-            messages=(),
-        )
+        result = TaskResult(success=True, final_message="Done", messages=())
         with pytest.raises(AttributeError):
-            result.success = False  # type: ignore
+            result.success = False  # type: ignore[misc]
 
 
 class TestRuntimeHandle:
     """Tests for RuntimeHandle serialization helpers."""
 
     def test_round_trip_dict(self) -> None:
-        """Test runtime handles can be serialized and restored."""
         handle = RuntimeHandle(
-            backend="claude",
+            backend="devin",
             native_session_id="sess_123",
             cwd="/tmp/project",
-            approval_mode="acceptEdits",
+            approval_mode="dangerous",
             metadata={"source": "test"},
         )
 
@@ -135,103 +109,30 @@ class TestRuntimeHandle:
         assert restored == handle
 
     def test_invalid_dict_returns_none(self) -> None:
-        """Test invalid runtime handle payloads are rejected."""
         assert RuntimeHandle.from_dict({"native_session_id": "sess_123"}) is None
 
 
-class TestClaudeAgentAdapter:
-    """Tests for ClaudeAgentAdapter."""
+class TestDevinAgentAdapter:
+    """Tests for DevinAgentAdapter."""
+
+    def test_legacy_alias_points_to_devin_adapter(self) -> None:
+        assert ClaudeAgentAdapter is DevinAgentAdapter
 
     def test_init_with_api_key(self) -> None:
-        """Test initialization with explicit API key."""
-        adapter = ClaudeAgentAdapter(api_key="test_key")
+        adapter = DevinAgentAdapter(api_key="test_key")
         assert adapter._api_key == "test_key"
         assert adapter._permission_mode == "acceptEdits"
 
     def test_init_with_custom_permission_mode(self) -> None:
-        """Test initialization with custom permission mode."""
-        adapter = ClaudeAgentAdapter(permission_mode="bypassPermissions")
-        assert adapter._permission_mode == "bypassPermissions"
+        adapter = DevinAgentAdapter(permission_mode="dangerous")
+        assert adapter._permission_mode == "dangerous"
 
     @patch.dict("os.environ", {"ANTHROPIC_API_KEY": "env_key"})
     def test_init_from_environment(self) -> None:
-        """Test initialization from environment variable."""
-        adapter = ClaudeAgentAdapter()
+        adapter = DevinAgentAdapter()
         assert adapter._api_key == "env_key"
 
-    def test_convert_assistant_message(self) -> None:
-        """Test converting SDK assistant message."""
-        adapter = ClaudeAgentAdapter(api_key="test")
-
-        # Create mock block with correct class name
-        mock_block = _create_mock_sdk_message("TextBlock", text="I am analyzing the code.")
-
-        # Create mock message with correct class name
-        mock_message = _create_mock_sdk_message(
-            "AssistantMessage",
-            content=[mock_block],
-        )
-
-        result = adapter._convert_message(mock_message)
-
-        assert result.type == "assistant"
-        assert result.content == "I am analyzing the code."
-
-    def test_convert_tool_message(self) -> None:
-        """Test converting SDK tool call message."""
-        adapter = ClaudeAgentAdapter(api_key="test")
-
-        # Create mock block with correct class name (ToolUseBlock)
-        mock_block = _create_mock_sdk_message("ToolUseBlock", name="Edit")
-
-        # Create mock message with correct class name
-        mock_message = _create_mock_sdk_message(
-            "AssistantMessage",
-            content=[mock_block],
-        )
-
-        result = adapter._convert_message(mock_message)
-
-        assert result.type == "assistant"
-        assert result.tool_name == "Edit"
-        assert "Edit" in result.content
-
-    def test_convert_result_message(self) -> None:
-        """Test converting SDK result message."""
-        adapter = ClaudeAgentAdapter(api_key="test")
-
-        # Create mock message with correct class name
-        mock_message = _create_mock_sdk_message(
-            "ResultMessage",
-            result="Task completed",
-            subtype="success",
-        )
-
-        result = adapter._convert_message(mock_message)
-
-        assert result.type == "result"
-        assert result.content == "Task completed"
-        assert result.data["subtype"] == "success"
-
-    def test_convert_system_init_message(self) -> None:
-        """Test converting SDK system init message."""
-        adapter = ClaudeAgentAdapter(api_key="test")
-
-        # Create mock message with correct class name
-        mock_message = _create_mock_sdk_message(
-            "SystemMessage",
-            subtype="init",
-            data={"session_id": "sess_abc123"},
-        )
-
-        result = adapter._convert_message(mock_message)
-
-        assert result.type == "system"
-        assert "sess_abc123" in result.content
-        assert result.data["session_id"] == "sess_abc123"
-
     def test_build_delegated_tool_context_update_for_execute_seed(self) -> None:
-        """Delegated execute-seed tool calls receive internal parent runtime metadata."""
         update = _build_delegated_tool_context_update(
             {
                 "tool_name": "mcp__plugin_ouroboros_ouroboros__ouroboros_execute_seed",
@@ -239,7 +140,7 @@ class TestClaudeAgentAdapter:
                 "session_id": "sess_parent",
                 "transcript_path": "/tmp/parent.jsonl",
                 "cwd": "/tmp/project",
-                "permission_mode": "acceptEdits",
+                "permission_mode": "dangerous",
             },
             ["Read", "mcp__chrome-devtools__click"],
         )
@@ -250,14 +151,13 @@ class TestClaudeAgentAdapter:
         assert updated_input[DELEGATED_PARENT_SESSION_ID_ARG] == "sess_parent"
         assert updated_input[DELEGATED_PARENT_TRANSCRIPT_PATH_ARG] == "/tmp/parent.jsonl"
         assert updated_input[DELEGATED_PARENT_CWD_ARG] == "/tmp/project"
-        assert updated_input[DELEGATED_PARENT_PERMISSION_MODE_ARG] == "acceptEdits"
+        assert updated_input[DELEGATED_PARENT_PERMISSION_MODE_ARG] == "dangerous"
         assert updated_input[DELEGATED_PARENT_EFFECTIVE_TOOLS_ARG] == [
             "Read",
             "mcp__chrome-devtools__click",
         ]
 
     def test_build_delegated_tool_context_update_ignores_other_tools(self) -> None:
-        """Only delegated execute-seed tool calls should be rewritten."""
         update = _build_delegated_tool_context_update(
             {
                 "tool_name": "Read",
@@ -266,153 +166,200 @@ class TestClaudeAgentAdapter:
             },
             ["Read"],
         )
-
         assert update is None
 
     @pytest.mark.asyncio
-    async def test_execute_task_sdk_not_installed(self) -> None:
-        """Test handling when SDK is not installed."""
-        adapter = ClaudeAgentAdapter(api_key="test")
+    async def test_execute_task_success(self) -> None:
+        adapter = DevinAgentAdapter(permission_mode="dangerous")
+        captured: dict[str, object] = {}
 
-        with patch.dict("sys.modules", {"claude_agent_sdk": None}):
-            # Simulate ImportError by patching the import
-            messages = []
-            async for msg in adapter.execute_task("test prompt"):
-                messages.append(msg)
+        async def fake_run(**kwargs):
+            captured.update(kwargs)
+            return Result.ok(
+                DevinRunResult(
+                    content="Task completed",
+                    session_id="sess_123",
+                    model="sonnet",
+                    permission_mode="dangerous",
+                    raw_stdout="",
+                    raw_stderr="",
+                    normalized_stdout="",
+                )
+            )
 
-            # Should yield an error message when SDK not available
-            # Note: Actual behavior depends on import mechanism
+        adapter._backend.run = fake_run  # type: ignore[method-assign]
+
+        messages = [
+            message
+            async for message in adapter.execute_task(
+                prompt="Fix the bug",
+                tools=["Read", "Bash"],
+                system_prompt="Be precise.",
+            )
+        ]
+
+        assert [message.type for message in messages] == ["assistant", "result"]
+        assert captured["tools"] == ["Read", "Bash"]
+        assert captured["permission_mode"] == "dangerous"
+        assert captured["system_prompt"] == "Be precise."
+        assert messages[-1].data["session_id"] == "sess_123"
+        assert messages[-1].resume_handle is not None
+        assert messages[-1].resume_handle.backend == "devin"
+        assert messages[-1].resume_handle.native_session_id == "sess_123"
+
+    @pytest.mark.asyncio
+    async def test_execute_task_failure(self) -> None:
+        adapter = DevinAgentAdapter(permission_mode="dangerous")
+
+        async def fake_run(**kwargs):
+            return Result.err(
+                ProviderError(
+                    message="boom",
+                    details={"session_id": "sess_123"},
+                )
+            )
+
+        adapter._backend.run = fake_run  # type: ignore[method-assign]
+
+        messages = [message async for message in adapter.execute_task(prompt="Fix the bug")]
+
+        assert len(messages) == 1
+        assert messages[0].is_final is True
+        assert messages[0].is_error is True
+        assert "boom" in messages[0].content
+        assert messages[0].resume_handle is not None
+        assert messages[0].resume_handle.native_session_id == "sess_123"
+
+    @pytest.mark.asyncio
+    async def test_execute_task_adds_delegation_instructions_for_forked_sessions(self) -> None:
+        adapter = DevinAgentAdapter(permission_mode="dangerous")
+        captured: dict[str, object] = {}
+
+        async def fake_run(**kwargs):
+            captured.update(kwargs)
+            return Result.ok(
+                DevinRunResult(
+                    content="Delegated task completed",
+                    session_id="sess_child",
+                    model=None,
+                    permission_mode="dangerous",
+                    raw_stdout="",
+                    raw_stderr="",
+                    normalized_stdout="",
+                )
+            )
+
+        adapter._backend.run = fake_run  # type: ignore[method-assign]
+        inherited_handle = RuntimeHandle(
+            backend="devin",
+            native_session_id="sess_parent",
+            cwd="/tmp/project",
+            approval_mode="dangerous",
+            metadata={"fork_session": True},
+        )
+
+        _ = [
+            message
+            async for message in adapter.execute_task(
+                prompt="Run delegated work",
+                tools=["Read", "mcp__ouroboros__ouroboros_execute_seed"],
+                system_prompt="Base system prompt.",
+                resume_handle=inherited_handle,
+            )
+        ]
+
+        system_prompt = str(captured["system_prompt"])
+        assert "Delegation note:" in system_prompt
+        assert DELEGATED_PARENT_SESSION_ID_ARG in system_prompt
+        assert "sess_parent" in system_prompt
+
+    @pytest.mark.asyncio
+    async def test_complete_extracts_system_prompt_and_uses_completion_tools(self) -> None:
+        adapter = DevinAgentAdapter(permission_mode="default")
+        captured: dict[str, object] = {}
+
+        async def fake_run(**kwargs):
+            captured.update(kwargs)
+            return Result.ok(
+                DevinRunResult(
+                    content='{"ok": true}',
+                    session_id="sess_complete",
+                    model="sonnet",
+                    permission_mode="auto",
+                    raw_stdout="",
+                    raw_stderr="",
+                    normalized_stdout="",
+                )
+            )
+
+        adapter._backend.run = fake_run  # type: ignore[method-assign]
+
+        result = await adapter.complete(
+            [
+                Message(role=MessageRole.SYSTEM, content="You are helpful."),
+                Message(role=MessageRole.USER, content="Return JSON."),
+            ],
+            CompletionConfig(
+                model="claude-sonnet-4-6",
+                response_format={"type": "json_object"},
+            ),
+        )
+
+        assert result.is_ok
+        assert result.value.content == '{"ok": true}'
+        assert result.value.model == "sonnet"
+        assert captured["system_prompt"] == "You are helpful."
+        assert captured["tools"] == ["Read", "Glob", "Grep"]
+        assert captured["response_format"] == {"type": "json_object"}
 
     @pytest.mark.asyncio
     async def test_execute_task_to_result_success(self) -> None:
-        """Test execute_task_to_result with successful execution."""
-        adapter = ClaudeAgentAdapter(api_key="test")
-        runtime_handle = RuntimeHandle(backend="claude", native_session_id="sess_123")
+        adapter = DevinAgentAdapter(permission_mode="dangerous")
 
-        # Mock the execute_task method
-        async def mock_execute(*args: Any, **kwargs: Any):
-            yield AgentMessage(type="assistant", content="Working...")
-            yield AgentMessage(
-                type="result",
-                content="Task completed",
-                data={"subtype": "success", "session_id": "sess_123"},
-                resume_handle=runtime_handle,
+        async def fake_run(**kwargs):
+            return Result.ok(
+                DevinRunResult(
+                    content="Finished",
+                    session_id="sess_789",
+                    model="opus",
+                    permission_mode="dangerous",
+                    raw_stdout="",
+                    raw_stderr="",
+                    normalized_stdout="",
+                )
             )
 
-        with patch.object(adapter, "execute_task", mock_execute):
-            result = await adapter.execute_task_to_result("test prompt")
+        adapter._backend.run = fake_run  # type: ignore[method-assign]
+
+        result = await adapter.execute_task_to_result("test prompt")
 
         assert result.is_ok
         assert result.value.success is True
-        assert result.value.final_message == "Task completed"
+        assert result.value.final_message == "Finished"
         assert len(result.value.messages) == 2
-        assert result.value.session_id == "sess_123"
-        assert result.value.resume_handle == runtime_handle
-
-    @pytest.mark.asyncio
-    async def test_execute_task_uses_hook_and_fork_session_for_inherited_runtime(self) -> None:
-        """Delegated child runs should fork the parent Claude session and inject tool context."""
-        adapter = ClaudeAgentAdapter(api_key="test")
-        inherited_handle = RuntimeHandle(
-            backend="claude",
-            native_session_id="sess_parent",
-            approval_mode="bypassPermissions",
-            metadata={"fork_session": True},
-        )
-        captured_options: dict[str, Any] = {}
-
-        class FakeClaudeAgentOptions:
-            def __init__(self, **kwargs: Any) -> None:
-                captured_options.update(kwargs)
-
-        async def fake_query(*, prompt: str, options: Any):
-            yield _create_mock_sdk_message(
-                "SystemMessage",
-                subtype="init",
-                data={"session_id": "sess_child"},
-            )
-            yield _create_mock_sdk_message(
-                "ResultMessage",
-                result="Done",
-                subtype="success",
-                session_id="sess_child",
-                is_error=False,
-            )
-
-        with (
-            patch("claude_agent_sdk.ClaudeAgentOptions", FakeClaudeAgentOptions),
-            patch("claude_agent_sdk.query", fake_query),
-        ):
-            messages = [
-                message
-                async for message in adapter.execute_task(
-                    "test prompt",
-                    tools=["Read", "mcp__chrome-devtools__click"],
-                    resume_handle=inherited_handle,
-                )
-            ]
-
-        assert messages[-1].is_final is True
-        assert captured_options["resume"] == "sess_parent"
-        assert captured_options["fork_session"] is True
-        assert captured_options["permission_mode"] == "bypassPermissions"
-        assert captured_options["allowed_tools"] == ["Read", "mcp__chrome-devtools__click"]
-        assert messages[-1].resume_handle is not None
-        assert messages[-1].resume_handle.approval_mode == "bypassPermissions"
-
-        hook_matchers = captured_options["hooks"]["PreToolUse"]
-        assert len(hook_matchers) == 1
-        assert hook_matchers[0].matcher == DELEGATED_EXECUTE_SEED_TOOL_MATCHER
-        assert "mcp__plugin_ouroboros_ouroboros__ouroboros_execute_seed" in hook_matchers[0].matcher
-
-        hook_output = await hook_matchers[0].hooks[0](
-            {
-                "hook_event_name": "PreToolUse",
-                "tool_name": "mcp__plugin_ouroboros_ouroboros__ouroboros_start_execute_seed",
-                "tool_input": {"seed_content": "goal: child"},
-                "tool_use_id": "toolu_123",
-                "session_id": "sess_parent",
-                "transcript_path": "/tmp/parent.jsonl",
-                "cwd": "/tmp/project",
-                "permission_mode": "acceptEdits",
-            },
-            None,
-            {"signal": None},
-        )
-
-        assert hook_output is not None
-        updated_input = hook_output["updatedInput"]
-        assert updated_input[DELEGATED_PARENT_SESSION_ID_ARG] == "sess_parent"
-        assert updated_input[DELEGATED_PARENT_EFFECTIVE_TOOLS_ARG] == [
-            "Read",
-            "mcp__chrome-devtools__click",
-        ]
+        assert result.value.session_id == "sess_789"
+        assert result.value.resume_handle is not None
+        assert result.value.resume_handle.native_session_id == "sess_789"
 
     @pytest.mark.asyncio
     async def test_execute_task_to_result_failure(self) -> None:
-        """Test execute_task_to_result with failed execution."""
-        adapter = ClaudeAgentAdapter(api_key="test")
+        adapter = DevinAgentAdapter(permission_mode="dangerous")
 
-        async def mock_execute(*args: Any, **kwargs: Any):
-            yield AgentMessage(type="assistant", content="Working...")
-            yield AgentMessage(
-                type="result",
-                content="Task failed: error",
-                data={"subtype": "error"},
-            )
+        async def fake_run(**kwargs):
+            return Result.err(ProviderError(message="backend failed"))
 
-        with patch.object(adapter, "execute_task", mock_execute):
-            result = await adapter.execute_task_to_result("test prompt")
+        adapter._backend.run = fake_run  # type: ignore[method-assign]
+
+        result = await adapter.execute_task_to_result("test prompt")
 
         assert result.is_err
-        assert "Task failed" in str(result.error)
+        assert "backend failed" in str(result.error)
 
 
 class TestDefaultTools:
     """Tests for DEFAULT_TOOLS constant."""
 
     def test_default_tools_includes_essentials(self) -> None:
-        """Test that default tools include essential operations."""
         assert "Read" in DEFAULT_TOOLS
         assert "Write" in DEFAULT_TOOLS
         assert "Edit" in DEFAULT_TOOLS

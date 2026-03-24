@@ -1,19 +1,16 @@
-"""Orchestrator module for Claude Agent SDK integration.
-
-This module provides Epic 8 functionality - executing Ouroboros workflows
-via Claude Agent SDK as an alternative execution mode.
+"""Orchestrator module for Devin CLI-backed execution.
 
 Key Components:
-    - ClaudeAgentAdapter: Wrapper for Claude Agent SDK with streaming support
+    - DevinAgentAdapter: Wrapper for Devin CLI execution
     - SessionTracker: Immutable session state tracking
     - SessionRepository: Event-based session persistence
     - OrchestratorRunner: Main orchestration logic
     - MCPToolProvider: Integration with external MCP tools
 
 Usage:
-    from ouroboros.orchestrator import ClaudeAgentAdapter, OrchestratorRunner
+    from ouroboros.orchestrator import DevinAgentAdapter, OrchestratorRunner
 
-    adapter = ClaudeAgentAdapter()
+    adapter = DevinAgentAdapter()
     runner = OrchestratorRunner(adapter, event_store)
     result = await runner.execute_seed(seed, execution_id)
 
@@ -35,6 +32,7 @@ from ouroboros.orchestrator.adapter import (
     AgentRuntime,
     ClaudeAgentAdapter,
     ClaudeCodeRuntime,
+    DevinAgentAdapter,
     RuntimeHandle,
     TaskResult,
 )
@@ -111,6 +109,7 @@ __all__ = [
     "AgentMessage",
     "ClaudeAgentAdapter",
     "ClaudeCodeRuntime",
+    "DevinAgentAdapter",
     "DEFAULT_TOOLS",
     "RuntimeHandle",
     "TaskResult",

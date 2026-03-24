@@ -598,17 +598,18 @@ def create_ouroboros_server(
     )
     from ouroboros.mcp.tools.qa import QAHandler
     from ouroboros.mcp.tools.registry import ToolRegistry
-    from ouroboros.orchestrator.adapter import ClaudeAgentAdapter
+    from ouroboros.orchestrator.adapter import DevinAgentAdapter
     from ouroboros.orchestrator.runner import (
         OrchestratorRunner,
     )
+    from ouroboros.providers.devin_cli_adapter import DevinCLIAdapter
 
     # Create LLM adapter (shared across services)
-    # Use ClaudeAgentAdapter for interview/explore — ClaudeCodeAdapter with
-    # max_turns=1 prevented multi-turn tool use (codebase exploration).
-    # bypassPermissions is safe here: only read-only tools (Read/Glob/Grep)
-    # are used for interview question generation and brownfield exploration.
-    llm_adapter = ClaudeAgentAdapter(permission_mode="bypassPermissions")
+    llm_adapter = DevinCLIAdapter(
+        permission_mode="dangerous",
+        allowed_tools=None,
+        max_turns=5,
+    )
 
     # Create or use provided EventStore
     if event_store is None:
@@ -653,8 +654,8 @@ def create_ouroboros_server(
     # generation quality is validated, not only ontology deltas.
     # Use Sonnet for execution (frugal) — Opus is overkill for code generation.
     execution_model = os.environ.get("OUROBOROS_EXECUTION_MODEL", "claude-sonnet-4-6")
-    agent_adapter = ClaudeAgentAdapter(
-        permission_mode="acceptEdits",
+    agent_adapter = DevinAgentAdapter(
+        permission_mode="dangerous",
         model=execution_model,
     )
     # Use stderr console: in MCP stdio mode, stdout is the JSON-RPC channel.
@@ -984,8 +985,8 @@ def create_ouroboros_server(
         max_attempts = 3
         # Use Sonnet for validation fixes — import error resolution doesn't need Opus
         validation_model = os.environ.get("OUROBOROS_VALIDATION_MODEL", "claude-sonnet-4-6")
-        validation_adapter = ClaudeAgentAdapter(
-            permission_mode="acceptEdits",
+        validation_adapter = DevinAgentAdapter(
+            permission_mode="dangerous",
             model=validation_model,
         )
 

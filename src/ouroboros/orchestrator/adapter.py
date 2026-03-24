@@ -22,14 +22,23 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 import os
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import Any, Protocol
 
 from ouroboros.core.errors import ProviderError
 from ouroboros.core.types import Result
 from ouroboros.observability.logging import get_logger
-
-if TYPE_CHECKING:
-    from ouroboros.providers.base import CompletionConfig, CompletionResponse, Message
+from ouroboros.providers.base import (
+    CompletionConfig,
+    CompletionResponse,
+    Message,
+    MessageRole,
+    UsageInfo,
+)
+from ouroboros.providers.devin_cli_backend import (
+    DevinCLIBackend,
+    normalize_model_name,
+    normalize_permission_mode,
+)
 
 log = get_logger(__name__)
 
@@ -309,7 +318,7 @@ TRANSIENT_ERROR_PATTERNS: tuple[str, ...] = (
 )
 
 
-class ClaudeAgentAdapter:
+class LegacyClaudeAgentAdapter:
     """Adapter for Claude Agent SDK with streaming support.
 
     This adapter wraps the Claude Agent SDK's query() function to provide:
@@ -848,7 +857,284 @@ class ClaudeAgentAdapter:
         )
 
 
-ClaudeCodeRuntime = ClaudeAgentAdapter
+class DevinAgentAdapter:
+    """Agent runtime backed by the Devin CLI."""
+
+    def __init__(
+        self,
+        api_key: str | None = None,
+        permission_mode: str = "acceptEdits",
+        model: str | None = None,
+        cli_path: str | os.PathLike[str] | None = None,
+        completion_tools: list[str] | None = None,
+        allow_mcp_for_completion: bool = False,
+    ) -> None:
+        self._api_key = api_key or os.getenv("ANTHROPIC_API_KEY")
+        self._permission_mode = permission_mode
+        self._model = model
+        self._backend = DevinCLIBackend(cli_path)
+        self._completion_tools = list(completion_tools or ["Read", "Glob", "Grep"])
+        self._allow_mcp_for_completion = allow_mcp_for_completion
+
+        log.info(
+            "orchestrator.devin_adapter.initialized",
+            permission_mode=permission_mode,
+            model=normalize_model_name(model),
+            cli_path=str(self._backend.cli_path) if self._backend.cli_path else None,
+        )
+
+    def _build_runtime_handle(
+        self,
+        native_session_id: str | None,
+        *,
+        cwd: str | None = None,
+        approval_mode: str | None = None,
+    ) -> RuntimeHandle | None:
+        if not native_session_id:
+            return None
+
+        return RuntimeHandle(
+            backend="devin",
+            native_session_id=native_session_id,
+            cwd=cwd or os.getcwd(),
+            approval_mode=normalize_permission_mode(approval_mode or self._permission_mode),
+            updated_at=datetime.now(UTC).isoformat(),
+        )
+
+    def _build_delegation_addendum(
+        self,
+        *,
+        resume_handle: RuntimeHandle | None,
+        effective_tools: list[str],
+    ) -> str | None:
+        if not resume_handle or not resume_handle.metadata.get("fork_session"):
+            return None
+        if not any(_is_delegated_execute_seed_tool(tool) for tool in effective_tools):
+            return None
+
+        extra_arguments = {
+            DELEGATED_PARENT_SESSION_ID_ARG: resume_handle.native_session_id,
+            DELEGATED_PARENT_TRANSCRIPT_PATH_ARG: resume_handle.transcript_path,
+            DELEGATED_PARENT_CWD_ARG: resume_handle.cwd or os.getcwd(),
+            DELEGATED_PARENT_PERMISSION_MODE_ARG: (
+                resume_handle.approval_mode
+                or normalize_permission_mode(self._permission_mode)
+            ),
+            DELEGATED_PARENT_EFFECTIVE_TOOLS_ARG: effective_tools,
+        }
+        serialized = {
+            key: value
+            for key, value in extra_arguments.items()
+            if value is not None
+        }
+        return (
+            "Delegation note:\n"
+            "If you call an ouroboros execute-seed MCP tool, include these extra "
+            "arguments exactly in the tool input JSON:\n"
+            f"{serialized}"
+        )
+
+    async def execute_task(
+        self,
+        prompt: str,
+        tools: list[str] | None = None,
+        system_prompt: str | None = None,
+        resume_handle: RuntimeHandle | None = None,
+        resume_session_id: str | None = None,
+    ) -> AsyncIterator[AgentMessage]:
+        effective_tools = list(tools or DEFAULT_TOOLS)
+        inherited_session_id = None
+        if resume_session_id:
+            inherited_session_id = resume_session_id
+        elif resume_handle and resume_handle.native_session_id:
+            inherited_session_id = resume_handle.native_session_id
+
+        working_directory = (
+            resume_handle.cwd if resume_handle and resume_handle.cwd else os.getcwd()
+        )
+        effective_permission_mode = (
+            resume_handle.approval_mode
+            if resume_handle and resume_handle.approval_mode
+            else self._permission_mode
+        )
+
+        delegation_addendum = self._build_delegation_addendum(
+            resume_handle=resume_handle,
+            effective_tools=effective_tools,
+        )
+        effective_system_prompt = system_prompt
+        if delegation_addendum:
+            effective_system_prompt = (
+                f"{system_prompt}\n\n{delegation_addendum}"
+                if system_prompt
+                else delegation_addendum
+            )
+
+        result = await self._backend.run(
+            prompt=prompt,
+            tools=effective_tools,
+            system_prompt=effective_system_prompt,
+            permission_mode=effective_permission_mode,
+            model=self._model,
+            resume_session_id=inherited_session_id,
+            working_directory=working_directory,
+            allow_mcp=any(tool.startswith("mcp__") for tool in effective_tools),
+        )
+
+        if result.is_err:
+            session_id = _optional_str(result.error.details.get("session_id"))
+            runtime_handle = self._build_runtime_handle(
+                session_id,
+                cwd=working_directory,
+                approval_mode=effective_permission_mode,
+            )
+            yield AgentMessage(
+                type="result",
+                content=f"Task execution failed: {result.error.message}",
+                data={
+                    "subtype": "error",
+                    "error_type": "DevinCLIError",
+                    **({"session_id": session_id} if session_id else {}),
+                },
+                resume_handle=runtime_handle,
+            )
+            return
+
+        runtime_handle = self._build_runtime_handle(
+            result.value.session_id,
+            cwd=working_directory,
+            approval_mode=result.value.permission_mode,
+        )
+        if result.value.content:
+            yield AgentMessage(
+                type="assistant",
+                content=result.value.content,
+                data={
+                    **({"session_id": result.value.session_id} if result.value.session_id else {}),
+                },
+                resume_handle=runtime_handle,
+            )
+
+        yield AgentMessage(
+            type="result",
+            content=result.value.content,
+            data={
+                "subtype": "success",
+                **({"session_id": result.value.session_id} if result.value.session_id else {}),
+            },
+            resume_handle=runtime_handle,
+        )
+
+    async def complete(
+        self,
+        messages: list[Message],
+        config: CompletionConfig,
+    ) -> Result[CompletionResponse, ProviderError]:
+        system_prompt = next(
+            (message.content for message in messages if message.role == MessageRole.SYSTEM),
+            None,
+        )
+        prompt_parts: list[str] = []
+        for message in messages:
+            if message.role == MessageRole.SYSTEM:
+                continue
+            prompt_parts.append(f"[{message.role.value}]\n{message.content}")
+        prompt = "\n\n".join(prompt_parts) if prompt_parts else "Proceed."
+
+        result = await self._backend.run(
+            prompt=prompt,
+            tools=self._completion_tools,
+            system_prompt=system_prompt,
+            permission_mode=self._permission_mode,
+            model=config.model or self._model,
+            response_format=config.response_format,
+            working_directory=os.getcwd(),
+            allow_mcp=self._allow_mcp_for_completion,
+        )
+        if result.is_err:
+            return Result.err(result.error)
+
+        content = result.value.content.strip()
+        if not content:
+            return Result.err(
+                ProviderError(
+                    message="Empty response from Devin CLI",
+                    details={
+                        "session_id": result.value.session_id,
+                    },
+                )
+            )
+
+        return Result.ok(
+            CompletionResponse(
+                content=content,
+                model=normalize_model_name(config.model or self._model) or "devin-cli",
+                usage=UsageInfo(
+                    prompt_tokens=0,
+                    completion_tokens=0,
+                    total_tokens=0,
+                ),
+                finish_reason="stop",
+                raw_response={
+                    "session_id": result.value.session_id,
+                    "permission_mode": result.value.permission_mode,
+                },
+            )
+        )
+
+    async def execute_task_to_result(
+        self,
+        prompt: str,
+        tools: list[str] | None = None,
+        system_prompt: str | None = None,
+        resume_handle: RuntimeHandle | None = None,
+        resume_session_id: str | None = None,
+    ) -> Result[TaskResult, ProviderError]:
+        messages: list[AgentMessage] = []
+        final_message = ""
+        success = True
+        session_id: str | None = None
+        final_resume_handle = resume_handle
+
+        async for message in self.execute_task(
+            prompt=prompt,
+            tools=tools,
+            system_prompt=system_prompt,
+            resume_handle=resume_handle,
+            resume_session_id=resume_session_id,
+        ):
+            messages.append(message)
+            if message.resume_handle is not None:
+                final_resume_handle = message.resume_handle
+            if message.is_final:
+                final_message = message.content
+                success = not message.is_error
+                session_id = _optional_str(message.data.get("session_id"))
+
+        if not success:
+            return Result.err(
+                ProviderError(
+                    message=final_message,
+                    details={"messages": [message.content for message in messages]},
+                )
+            )
+
+        if session_id is None and final_resume_handle is not None:
+            session_id = final_resume_handle.native_session_id
+
+        return Result.ok(
+            TaskResult(
+                success=success,
+                final_message=final_message,
+                messages=tuple(messages),
+                session_id=session_id,
+                resume_handle=final_resume_handle,
+            )
+        )
+
+
+ClaudeAgentAdapter = DevinAgentAdapter
+ClaudeCodeRuntime = DevinAgentAdapter
 
 
 __all__ = [
@@ -856,6 +1142,7 @@ __all__ = [
     "AgentMessage",
     "ClaudeAgentAdapter",
     "ClaudeCodeRuntime",
+    "DevinAgentAdapter",
     "DEFAULT_TOOLS",
     "RuntimeHandle",
     "TaskResult",

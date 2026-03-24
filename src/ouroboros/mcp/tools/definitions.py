@@ -55,13 +55,13 @@ from ouroboros.orchestrator.adapter import (
     DELEGATED_PARENT_PERMISSION_MODE_ARG,
     DELEGATED_PARENT_SESSION_ID_ARG,
     DELEGATED_PARENT_TRANSCRIPT_PATH_ARG,
-    ClaudeAgentAdapter,
+    DevinAgentAdapter,
     RuntimeHandle,
 )
 from ouroboros.orchestrator.runner import OrchestratorRunner
 from ouroboros.orchestrator.session import SessionRepository, SessionStatus
 from ouroboros.persistence.event_store import EventStore
-from ouroboros.providers.claude_code_adapter import ClaudeCodeAdapter
+from ouroboros.providers.devin_cli_adapter import DevinCLIAdapter
 
 log = structlog.get_logger(__name__)
 
@@ -77,7 +77,7 @@ def _extract_inherited_runtime_handle(arguments: dict[str, Any]) -> RuntimeHandl
     permission_mode = arguments.get(DELEGATED_PARENT_PERMISSION_MODE_ARG)
 
     return RuntimeHandle(
-        backend="claude",
+        backend="devin",
         native_session_id=session_id,
         transcript_path=transcript_path if isinstance(transcript_path, str) else None,
         cwd=cwd if isinstance(cwd, str) else None,
@@ -105,7 +105,7 @@ class ExecuteSeedHandler:
     """
 
     event_store: EventStore | None = field(default=None, repr=False)
-    llm_adapter: ClaudeCodeAdapter | None = field(default=None, repr=False)
+    llm_adapter: DevinCLIAdapter | None = field(default=None, repr=False)
 
     @property
     def definition(self) -> MCPToolDefinition:
@@ -222,11 +222,11 @@ class ExecuteSeedHandler:
 
         # Use injected or create orchestrator dependencies
         try:
-            agent_adapter = ClaudeAgentAdapter(
+            agent_adapter = DevinAgentAdapter(
                 permission_mode=(
                     inherited_runtime_handle.approval_mode
                     if inherited_runtime_handle and inherited_runtime_handle.approval_mode
-                    else "acceptEdits"
+                    else "dangerous"
                 )
             )
             event_store = self.event_store or EventStore()
@@ -677,7 +677,7 @@ class GenerateSeedHandler:
 
     interview_engine: InterviewEngine | None = field(default=None, repr=False)
     seed_generator: SeedGenerator | None = field(default=None, repr=False)
-    llm_adapter: ClaudeCodeAdapter | None = field(default=None, repr=False)
+    llm_adapter: DevinCLIAdapter | None = field(default=None, repr=False)
 
     def _build_ambiguity_score_from_value(self, ambiguity_score_value: float) -> AmbiguityScore:
         """Build an ambiguity score object from an explicit numeric override."""
@@ -787,7 +787,7 @@ class GenerateSeedHandler:
 
         try:
             # Use injected or create services
-            llm_adapter = self.llm_adapter or ClaudeCodeAdapter(max_turns=1)
+            llm_adapter = self.llm_adapter or DevinCLIAdapter(max_turns=1)
             interview_engine = self.interview_engine or InterviewEngine(
                 llm_adapter=llm_adapter,
             )
@@ -1182,7 +1182,7 @@ class InterviewHandler:
 
         # Use injected or create interview engine
         engine = self.interview_engine or InterviewEngine(
-            llm_adapter=ClaudeAgentAdapter(permission_mode="bypassPermissions"),
+            llm_adapter=DevinCLIAdapter(permission_mode="dangerous", allowed_tools=None),
             state_dir=Path.home() / ".ouroboros" / "data",
         )
 
@@ -1454,7 +1454,7 @@ class EvaluateHandler:
     """
 
     event_store: EventStore | None = field(default=None, repr=False)
-    llm_adapter: ClaudeCodeAdapter | None = field(default=None, repr=False)
+    llm_adapter: DevinCLIAdapter | None = field(default=None, repr=False)
 
     @property
     def definition(self) -> MCPToolDefinition:
@@ -1616,7 +1616,7 @@ class EvaluateHandler:
             )
 
             # Use injected or create services
-            llm_adapter = self.llm_adapter or ClaudeCodeAdapter(max_turns=1)
+            llm_adapter = self.llm_adapter or DevinCLIAdapter(max_turns=1)
             working_dir_str = arguments.get("working_dir")
             working_dir = Path(working_dir_str).resolve() if working_dir_str else Path.cwd()
             mechanical_config = build_mechanical_config(working_dir)

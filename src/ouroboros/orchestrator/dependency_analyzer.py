@@ -146,8 +146,8 @@ class DependencyAnalyzer:
         """Initialize analyzer.
 
         Args:
-            llm_adapter: LLM adapter for dependency analysis (LiteLLMAdapter or ClaudeCodeAdapter).
-                        If None, creates default ClaudeCodeAdapter.
+            llm_adapter: LLM adapter for dependency analysis.
+                        If None, creates a default DevinCLIAdapter.
             model: Model to use for analysis. If None, uses adapter's default.
         """
         self._llm = llm_adapter
@@ -249,10 +249,9 @@ class DependencyAnalyzer:
         from ouroboros.providers.base import CompletionConfig, Message, MessageRole
 
         if self._llm is None:
-            # Default to ClaudeCodeAdapter (orchestrator mode)
-            from ouroboros.providers.claude_code_adapter import ClaudeCodeAdapter
+            from ouroboros.providers.devin_cli_adapter import DevinCLIAdapter
 
-            self._llm = ClaudeCodeAdapter(max_turns=1)
+            self._llm = DevinCLIAdapter(max_turns=1)
 
         # Build prompt
         ac_list = "\n".join(f"AC {i}: {ac}" for i, ac in enumerate(criteria))
@@ -262,7 +261,6 @@ class DependencyAnalyzer:
         messages = [Message(role=MessageRole.USER, content=prompt)]
 
         # Build config - use provided model or default
-        # Note: ClaudeCodeAdapter ignores the model and uses Claude Code's default
         config = CompletionConfig(
             model=self._model or "claude-opus-4-6",
             temperature=0.0,  # Deterministic

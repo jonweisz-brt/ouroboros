@@ -140,7 +140,7 @@ class TestExecuteSeedHandler:
 
         with (
             patch("ouroboros.mcp.tools.definitions.EventStore", return_value=mock_event_store),
-            patch("ouroboros.mcp.tools.definitions.ClaudeAgentAdapter") as adapter_cls,
+            patch("ouroboros.mcp.tools.definitions.DevinAgentAdapter") as adapter_cls,
             patch(
                 "ouroboros.mcp.tools.definitions.OrchestratorRunner",
                 return_value=mock_runner,

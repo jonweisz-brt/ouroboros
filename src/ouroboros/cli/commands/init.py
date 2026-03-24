@@ -1,8 +1,4 @@
-"""Init command for starting interactive interview.
-
-This command initiates the Big Bang phase interview process.
-Supports both LiteLLM (external API) and Claude Code (Max Plan) modes.
-"""
+"""Init command for starting interactive interview."""
 
 import asyncio
 from enum import Enum, auto
@@ -28,6 +24,7 @@ from ouroboros.cli.formatters import console
 from ouroboros.cli.formatters.panels import print_error, print_info, print_success, print_warning
 from ouroboros.observability import LoggingConfig, configure_logging
 from ouroboros.providers.base import LLMAdapter
+from ouroboros.providers.devin_cli_adapter import DevinCLIAdapter
 from ouroboros.providers.litellm_adapter import LiteLLMAdapter
 
 
@@ -136,7 +133,7 @@ def _get_adapter(
     """Get the appropriate LLM adapter.
 
     Args:
-        use_orchestrator: If True, use Claude Code (Max Plan). Otherwise LiteLLM.
+        use_orchestrator: If True, use the Devin CLI backend. Otherwise LiteLLM.
         for_interview: If True, enable Read/Glob/Grep tools for codebase exploration.
         debug: If True, show streaming messages (thinking, tool use).
 
@@ -144,18 +141,14 @@ def _get_adapter(
         LLM adapter instance.
     """
     if use_orchestrator:
-        from ouroboros.providers.claude_code_adapter import ClaudeCodeAdapter
-
         if for_interview:
-            # Interview mode: permissive - allow MCP, read tools, etc.
-            # Only dangerous tools (Write, Edit, Bash, Task) are blocked
-            return ClaudeCodeAdapter(
-                permission_mode="bypassPermissions",  # Auto-approve tool use
-                allowed_tools=None,  # Permissive mode: MCP + read-only tools
-                max_turns=5,  # Allow more turns for MCP tool use
+            return DevinCLIAdapter(
+                permission_mode="dangerous",
+                allowed_tools=None,
+                max_turns=5,
                 on_message=_make_message_callback(debug),
             )
-        return ClaudeCodeAdapter()
+        return DevinCLIAdapter()
     else:
         return LiteLLMAdapter()
 
