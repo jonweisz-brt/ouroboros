@@ -1,0 +1,25 @@
+goal: Replace this with the primary objective
+constraints:
+  - Add hard constraints here
+acceptance_criteria:
+  - Add a measurable success condition
+ontology_schema:
+  name: ReplaceWithDomainName
+  description: Describe the domain model being changed
+  fields:
+    - name: primary_entity
+      field_type: object
+      description: Core domain object
+      required: true
+evaluation_principles:
+  - name: correctness
+    description: The implementation satisfies the acceptance criteria
+    weight: 1.0
+exit_conditions:
+  - name: tests_green
+    description: Relevant automated checks pass
+    evaluation_criteria: Project test and build commands exit successfully
+metadata:
+  ambiguity_score: 0.2
+  created_by: ouroboros-devin
+  seed_version: 1
