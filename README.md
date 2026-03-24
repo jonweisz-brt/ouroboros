@@ -18,7 +18,7 @@
 <p align="center">
   <strong>Stop prompting. Start specifying.</strong>
   <br/>
-  <sub>A Claude Code plugin that turns vague ideas into validated specs — before AI writes a single line of code.</sub>
+  <sub>A Devin-native skill bundle that turns vague ideas into validated specs — before AI writes a single line of code.</sub>
 </p>
 
 <p align="center">
@@ -42,6 +42,11 @@
 Ouroboros is a **specification-first AI development system**. It applies Socratic questioning and ontological analysis to expose your hidden assumptions — before a single line of code is written.
 
 Most AI coding fails at the **input**, not the output. The bottleneck isn't AI capability. It's human clarity. Ouroboros fixes the human, not the machine.
+
+> This repository now ships a Devin-native bundle in `.devin/` plus `AGENTS.md`.
+> Archived legacy plugin assets live under `archive/claude-legacy/`, but the
+> active runtime for this repo is the Devin skill bundle documented in
+> `docs/running-with-devin.md`.
 
 ---
 
@@ -82,34 +87,34 @@ The first diamond is **Socratic**: diverge into questions, converge into ontolog
 
 ## Quick Start
 
-**Step 1 — Install the plugin** (in your terminal):
+**Step 1 — Put the bundle in your project**
+
+Use this repository directly, or copy `.devin/` and `AGENTS.md` into the
+project where you want the harness.
+
+**Step 2 — Start Devin**
+
 ```bash
-claude plugin marketplace add Q00/ouroboros
-claude plugin install ouroboros@ouroboros
+devin
 ```
 
-**Step 2 — Run setup** (inside a Claude Code session):
-```
-# Start Claude Code, then type:
-ooo setup
+**Step 3 — Start the workflow**
+
+```text
+/ooo
+/ooo-interview "I want to build a task management CLI"
 ```
 
-> `ooo` commands are Claude Code skills — they run **inside a Claude Code session**, not in your terminal.
-> Setup registers the MCP server globally (one-time) and optionally adds an Ouroboros reference block to your project's CLAUDE.md.
-
-**Step 3 — Start building:**
-```
-ooo interview "I want to build a task management CLI"
-```
+See `docs/running-with-devin.md` for the full Devin setup and command mapping.
 
 <details>
 <summary><strong>What just happened?</strong></summary>
 
 ```
-ooo interview  →  Socratic questioning exposed 12 hidden assumptions
-ooo seed       →  Crystallized answers into an immutable spec (Ambiguity: 0.15)
-ooo run        →  Executed via Double Diamond decomposition
-ooo evaluate   →  3-stage verification: Mechanical → Semantic → Consensus
+/ooo-interview  ->  Socratic questioning exposed 12 hidden assumptions
+/ooo-seed       ->  Crystallized answers into an immutable spec (Ambiguity: 0.15)
+/ooo-run        ->  Executed against the seed inside Devin
+/ooo-evaluate   ->  3-stage verification: Mechanical -> Semantic -> Consensus
 ```
 
 The serpent completed one loop. Each loop, it knows more than the last.
@@ -146,7 +151,11 @@ Convergence is reached when ontology similarity ≥ 0.95 — when the system has
 
 ### Ralph: The Loop That Never Stops
 
-`ooo ralph` runs the evolutionary loop persistently — across session boundaries — until convergence is reached. Each step is **stateless**: the EventStore reconstructs the full lineage, so even if your machine restarts, the serpent picks up where it left off.
+In the Devin-native bundle, `/ooo-ralph` is the persistent execution mode. In the
+legacy backend, `ooo ralph` runs the evolutionary loop persistently — across
+session boundaries — until convergence is reached. Each step is **stateless**:
+the EventStore reconstructs the full lineage, so even if your machine restarts,
+the serpent picks up where it left off.
 
 ```
 Ralph Cycle 1: evolve_step(lineage, seed) → Gen 1 → action=CONTINUE
@@ -225,22 +234,28 @@ Two mathematical gates, one philosophy: **don't build until you're clear (Ambigu
 
 ## Commands
 
-> All `ooo` commands run inside a Claude Code session, not in your terminal.
-> Run `ooo setup` after installation to register the MCP server (one-time) and optionally integrate with your project's CLAUDE.md.
+> In Devin, use the slash skills below. Historical plugin command files are
+> archived under `archive/claude-legacy/`, and the active runtime lives in
+> `.devin/skills/`.
 
 | Command | What It Does |
 |:--------|:-------------|
-| `ooo setup` | Register MCP server (one-time) |
-| `ooo interview` | Socratic questioning → expose hidden assumptions |
-| `ooo seed` | Crystallize into immutable spec |
-| `ooo run` | Execute via Double Diamond decomposition |
-| `ooo evaluate` | 3-stage verification gate |
-| `ooo evolve` | Evolutionary loop until ontology converges |
-| `ooo unstuck` | 5 lateral thinking personas when you're stuck |
-| `ooo status` | Drift detection + session tracking |
-| `ooo ralph` | Persistent loop until verified |
-| `ooo tutorial` | Interactive hands-on learning |
-| `ooo help` | Full reference |
+| `/ooo` | Welcome, routing, and quick start |
+| `/ooo-welcome` | Explicit onboarding flow |
+| `/ooo-setup` | Verify local bundle setup and installation options |
+| `/ooo-interview` | Socratic questioning -> expose hidden assumptions |
+| `/ooo-seed` | Crystallize requirements into a persistent seed |
+| `/ooo-run` | Implement directly from a seed inside Devin |
+| `/ooo-evaluate` | 3-stage verification gate |
+| `/ooo-status` | Progress and drift review against a seed |
+| `/ooo-evolve` | Create the next seed iteration |
+| `/ooo-unstuck` | Lateral thinking personas when you're stuck |
+| `/ooo-ralph` | Persistent loop until verified or genuinely blocked |
+| `/ooo-qa` | Final go/no-go judgment |
+| `/ooo-cancel` | Safely unwind a run or planning loop |
+| `/ooo-tutorial` | Interactive hands-on learning |
+| `/ooo-help` | Full reference |
+| `/ooo-update` | Refresh the Devin-native bundle |
 
 ---
 
@@ -277,11 +292,11 @@ src/ouroboros/
 ├── resilience/     4-pattern stagnation detection, 5 lateral personas
 ├── observability/  3-component drift measurement, auto-retrospective
 ├── persistence/    Event sourcing (SQLAlchemy + aiosqlite), checkpoints
-├── orchestrator/   Claude Agent SDK integration, session management
+├── orchestrator/   Legacy execution runtime, session management
 ├── core/           Types, errors, seed, ontology, security
 ├── providers/      LiteLLM adapter (100+ models)
-├── mcp/            MCP client/server for Claude Code
-├── plugin/         Claude Code plugin system
+├── mcp/            Optional MCP server/client for the Python backend
+├── plugin/         Legacy plugin support code
 ├── tui/            Terminal UI dashboard
 └── cli/            Typer-based CLI
 ```
@@ -299,7 +314,9 @@ src/ouroboros/
 
 ## Real-Time Monitoring (TUI)
 
-Ouroboros includes a **terminal dashboard** for real-time workflow monitoring. Run it in a separate terminal while `ooo run` or `ooo evolve` is executing:
+Ouroboros includes a **terminal dashboard** for the legacy Python runtime. When
+using that backend, run it in a separate terminal while a seed execution or
+evolution loop is active:
 
 ```bash
 # Install and launch

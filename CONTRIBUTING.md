@@ -341,7 +341,7 @@ src/ouroboros/
   resilience/    # Phase 3: Stagnation detection, lateral thinking
   evaluation/    # Phase 4: Three-stage evaluation pipeline
   secondary/     # Phase 5: TODO registry
-  orchestrator/  # Claude Agent SDK integration
+  orchestrator/  # Legacy execution runtime
   providers/     # LLM provider adapters (LiteLLM)
   persistence/   # Event sourcing, checkpoints
   tui/           # Terminal UI (Textual)
@@ -349,16 +349,19 @@ src/ouroboros/
   mcp/           # Model Context Protocol server/client
   config/        # Configuration management
 
+.devin/
+  skills/        # Devin-native skill bundle
+
+AGENTS.md        # Always-on project instructions for Devin
+
 tests/
   unit/          # Fast, isolated tests (no network, no DB)
   integration/   # Tests with real dependencies
   e2e/           # End-to-end CLI tests
   fixtures/      # Shared test data
 
-.claude-plugin/  # Claude Code plugin definitions
-  agents/        # Custom agent prompts
-  skills/        # Plugin skill definitions
-  hooks/         # Plugin hooks
+archive/claude-legacy/
+  ...            # Historical plugin assets retained for migration reference
 ```
 
 ---

@@ -96,7 +96,7 @@ uv run ouroboros run seed.yaml
 Ouroboros runs the six-phase pipeline:
 
 1. **PAL Router** -- selects cost-effective model tier per task complexity
-2. **Double Diamond** -- decomposes ACs, executes via Claude Agent SDK
+2. **Double Diamond** -- decomposes ACs and executes through the configured backend
 3. **Resilience** -- detects stagnation, switches personas if stuck
 4. **Evaluation** -- mechanical checks, semantic evaluation, consensus (if triggered)
 
@@ -148,7 +148,7 @@ uv run ouroboros status execution exec_abc123 --events
 # Resume an interview
 uv run ouroboros init --resume interview_20260125_120000
 
-# Resume an orchestrator session
+# Resume an execution session
 uv run ouroboros run seed.yaml --resume orch_abc123
 ```
 

@@ -1,6 +1,6 @@
 # Example MCP Client Configuration for Ouroboros
 # This file configures external MCP servers that provide additional tools
-# to the Claude Agent during workflow execution.
+# to the execution backend during workflow execution.
 #
 # Usage:
 #   ouroboros run workflow --orchestrator --mcp-config mcp-config.yaml seed.yaml
