@@ -33,6 +33,29 @@ def test_runtime_dependencies_configured():
         assert dep in dep_names, f"Required dependency '{dep}' not found in pyproject.toml"
 
 
+def test_litellm_not_in_runtime_dependencies():
+    """Test that litellm is not present in runtime dependencies."""
+    root = Path(__file__).parent.parent.parent
+    pyproject_path = root / "pyproject.toml"
+
+    content = pyproject_path.read_text()
+    pyproject = tomllib.loads(content)
+
+    deps = pyproject["project"]["dependencies"]
+    dep_names = {dep.split(">=")[0].split("==")[0].split("[")[0] for dep in deps}
+
+    assert "litellm" not in dep_names, "litellm must not be reintroduced into runtime deps"
+
+
+def test_litellm_not_in_lockfile():
+    """Test that litellm is not present in uv.lock."""
+    root = Path(__file__).parent.parent.parent
+    lock_path = root / "uv.lock"
+
+    content = lock_path.read_text()
+    assert 'name = "litellm"' not in content, "litellm must not be reintroduced into uv.lock"
+
+
 def test_dev_dependencies_configured():
     """Test that dev dependencies are configured."""
     root = Path(__file__).parent.parent.parent
